@@ -37,6 +37,8 @@ INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
 DATASET_LABEL = {"wiki": "Wikipedia XML (enwik)", "code": "Linux C source",
                  "synth_r00": "Synthetic, 0% repeated", "synth_r50": "Synthetic, 50% repeated",
                  "synth_r90": "Synthetic, 90% repeated"}
+SHORT_LABEL = {"wiki": "Wikipedia\nXML", "code": "Linux C\nsource", "synth_r00": "Synthetic\n0% rep.",
+               "synth_r50": "Synthetic\n50% rep.", "synth_r90": "Synthetic\n90% rep."}
 
 
 def style_axes(ax):
@@ -169,10 +171,24 @@ def fig_train_scale(train, figs):
             for j, v in enumerate(vocabs):
                 ax = axes[i][j]
                 pts = defaultdict(list)
+                capped = []
                 for k, rs in train.items():
                     if k[0] == "" and k[1] == ds and k[3] == v and k[4] == 4096:
                         pts[k[5]].append((k[2], [fn(r) for r in rs]))
+                        if metric == "time" and any(r["time_limit_hit"] for r in rs):
+                            done = statistics.median(r["merges"] for r in rs)
+                            capped.append((k[5], k[2], agg([fn(r) for r in rs])["median"],
+                                           done, v - 256))
                 series_plot(ax, pts, DESIGN_STYLE, "design")
+                for name, x, y, done, want in capped:
+                    # A capped run is a lower bound, not a measurement: hollow marker + arrow.
+                    color, marker, _ = DESIGN_STYLE[name]
+                    ax.plot([x], [y], marker=marker, markersize=9, color="white",
+                            markeredgecolor=color, markeredgewidth=2, zorder=5)
+                    ax.annotate(f"stopped at 4 h cap\n{done / 1000:.1f}k of {want / 1000:.1f}k merges",
+                                xy=(x, y), xytext=(-6, -52), textcoords="offset points",
+                                ha="right", fontsize=8, color=INK2,
+                                arrowprops=dict(arrowstyle="-", color=INK2, lw=0.8))
                 ax.set_title(f"{DATASET_LABEL.get(ds, ds)} - vocab {v // 1000}k", fontsize=10)
                 ax.set_xlabel("Training corpus (MB, log)")
                 if j == 0:
@@ -248,21 +264,21 @@ def fig_text_and_chunk(train, figs):
         d = {k[5]: rs for k, rs in train.items()
              if k[0] == "" and k[1] == ds and k[2] == 10 and k[3] == 5000 and k[4] == 4096}
         if d:
-            groups.append((DATASET_LABEL[ds].replace(", ", "\n"), d))
+            groups.append((SHORT_LABEL[ds], d))
     if groups:
         fig, axes = plt.subplots(1, 2, figsize=(13, 4.2), gridspec_kw={"width_ratios": [3, 1.4]})
         bar_groups(axes[0], groups, DESIGN_STYLE, lambda rs: [r["train_ms"] / 1000 for r in rs],
                    "Training time (s, log)")
         axes[0].set_title("Training time by text type (10 MB, vocab 5k)", fontsize=10)
-        axes[0].legend(frameon=False, fontsize=8, ncol=2)
         tpb = [(g[0], {"rescan": g[1].get("incremental-indexed") or next(iter(g[1].values()))})
                for g in groups]
         bar_groups(axes[1], tpb, {"rescan": ("#2a78d6", "o", "tokens/byte")},
                    lambda rs: [r["tokens_per_byte"] for r in rs], "Tokens per byte (training text)",
                    logy=False)
         axes[1].set_title("Compression after 4,744 merges", fontsize=10)
-        axes[1].tick_params(axis="x", labelsize=7)
-        fig.tight_layout()
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="upper center", ncol=4, frameon=False, fontsize=9)
+        fig.tight_layout(rect=(0, 0, 1, 0.92))
         fig.savefig(figs / "text_type.png", dpi=150)
         plt.close(fig)
         made.append("text_type.png")
@@ -370,15 +386,22 @@ def write_markdown(train, enc, figs_made, raw_dir, out):
                     rs = train.get(("", ds, size, v, 4096, d))
                     if rs:
                         a = agg([r["train_ms"] / 1000 for r in rs])
-                        flag = " (time limit)" if any(r["time_limit_hit"] for r in rs) else ""
-                        cells.append(fmt_t(a) + flag)
+                        if any(r["time_limit_hit"] for r in rs):
+                            done = statistics.median(r["merges"] for r in rs)
+                            cells.append(f">{a['min']:.0f} (4 h cap; {done:.0f}/{v - 256} merges)")
+                        else:
+                            cells.append(fmt_t(a))
                     else:
                         cells.append("-")
                 if any(c != "-" for c in cells):
                     resc = train.get(("", ds, size, v, 4096, "rescan"))
                     idx = train.get(("", ds, size, v, 4096, "incremental-indexed"))
-                    sp = (f"{agg([r['train_ms'] for r in resc])['median'] / agg([r['train_ms'] for r in idx])['median']:.0f}x"
-                          if resc and idx and not any(r["time_limit_hit"] for r in resc) else "-")
+                    sp = "-"
+                    if resc and idx:
+                        ratio = (agg([r['train_ms'] for r in resc])['median']
+                                 / agg([r['train_ms'] for r in idx])['median'])
+                        capped_r = any(r["time_limit_hit"] for r in resc)
+                        sp = f"{'>' if capped_r else ''}{ratio:.0f}x"
                     mem = (f"{agg([r['peak_rss_kib'] / 1024 for r in idx])['median']:.0f}" if idx else "-")
                     rows.append([f"{size} MB", f"{v // 1000}k"] + cells + [sp, mem])
         if rows:

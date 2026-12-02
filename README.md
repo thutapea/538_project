@@ -289,7 +289,70 @@ python scripts/plot_results.py                        # -> results/RESULTS.md, r
 See [`results/RESULTS.md`](results/RESULTS.md) for all tables and figures, including the machine, compiler and flags used.
 
 <!-- RESULTS-SUMMARY -->
-*(Summary filled in after the full experiment run.)*
+The full grid ran 640 runs, plus 30 for the serial interference check.
+- **Consistency:** all 40 cross-design consistency groups matched. Every trainer design produced the same model and both encoders produced the same tokens at every setting.
+- **Repetitions:** each setting was run 5 times. Of the 98 training settings, 76 have every run within ±10% of the median and 88 within ±20%.
+- **Conditions:** times below come from runs executed in parallel (10 at a time), on an Intel Core (28 logical CPUs) under Windows 11 with GCC 13.2 at `-O3`.
+
+![Training time vs corpus size](results/figures/train_time_vs_size.png)
+
+**1. The rescan baseline does not hold up; the incremental trainer does.**
+
+Training time in seconds, Wikipedia XML, chunk cap 4096 (median of 5 runs):
+
+| corpus | vocab | rescan | incremental + indexed heap | speedup |
+|---|---|---|---|---|
+| 1 MB | 1k | 1.8 | 0.11 | 17× |
+| 10 MB | 5k | 435 | 2.4 | 181× |
+| 10 MB | 20k | 2,591 | 3.5 | 734× |
+| 100 MB | 5k | 5,124 | 25.2 | 204× |
+| 100 MB | 20k | > 14,400 (4 h cap) | 29.9 | > 481× |
+
+- **Rescan hit the 4-hour cap at 100 MB / 20k.** It stopped after 10.9k of the 19.7k merges on Wikipedia and 18.1k on C source. Its time per merge rises as merging creates millions of distinct pairs, and the pair table then no longer fits in cache.
+- **The incremental trainer grows about linearly with corpus size.** At 20k vocab, 1 → 100 MB takes it 0.30 → 29.9 s.
+- **It does far less work.** At 100 MB / 5k, the incremental trainer made 3.5 × 10⁸ pair-count updates, against 1.7 × 10¹¹ for rescan, about 490× fewer.
+- **With a small vocabulary, the initial build dominates.** At 1k vocab, almost all of the incremental time is the one-pass build (e.g. 9.4 of 9.5 s on 100 MB of C source).
+
+**2. The pair selector matters only once vocabulary is large.**
+- **At 1k vocab, all three selectors finish in the same time.**
+- **At 20k vocab, the scan selector falls far behind.** It is 8–10× slower than either heap: 302 s against 30–38 s on 100 MB of Wikipedia, because it scans every live pair on each of the 19,744 merges.
+- **The two heaps are close.**
+  - The indexed heap is 10–20% faster at 100 MB / 20k.
+  - The lazy heap is equal or slightly faster on small inputs.
+  - Their operation counts are within 5% of each other.
+  - The share of the lazy heap's work spent discarding stale entries falls from 26% at 1 MB to 5% at 100 MB (figure `heap_ops.png`).
+- **Recommendation:** the indexed heap is the safer default, with a worst-case bound and no unbounded stale entries.
+
+**3. Memory is the price of the incremental design.**
+- Its peak memory is about 20–25 bytes per corpus byte: 1.9–2.7 GB at 100 MB.
+- Rescan needs about 5–6.5 bytes per corpus byte: 0.5–0.65 GB.
+- The difference comes from the linked symbol list and the per-pair occurrence lists (`train_memory_vs_size.png`).
+- **Consequence:** above roughly 1 GB of training text on a 32 GB machine, the incremental trainer would need streaming or a compact position encoding.
+
+**4. Text type and repetition change rescan time much more than incremental time.**
+- **Rescan** ranges from 168 s to 435 s across the five corpora (10 MB, vocab 5k).
+- **The incremental trainer with either heap** stays between 1.9 and 3.0 s.
+- **More repetition means fewer distinct pairs.** As synthetic repetition goes from 0% to 90%, the scan selector speeds up from 7.9 s to 2.9 s and rescan from 353 s to 168 s (`text_type.png`).
+- **Compression** follows the text: C source and XML reach 0.28 tokens per byte, synthetic text 0.18–0.21.
+
+**5. The chunk cap barely affects training time but changes encoding.**
+- **Training:** across caps of 64 / 512 / 4096 / none, training time stays within run-to-run noise. A cap of 64 costs a little compression (0.296 against 0.284 tokens per byte).
+- **Encoding:** the naive encoder is faster with short chunks (6.8 MB/s at a cap of 64, against 3.7 at 4096), consistent with its O(L · D) cost per chunk.
+- **Most Wikipedia lines are already shorter than 4096 bytes,** so "no cap" behaves like 4096.
+
+**6. The heap encoder is 3–5× faster than the naive encoder.**
+- It runs at 11–22 MB/s against 2.3–6.1 MB/s for the naive encoder, with identical output (`encode_throughput.png`).
+- The gap widens with vocabulary size and input size. At 100 MB with 20k vocab it is 11.3 against 2.25 MB/s, 5.0×.
+- Naive throughput dropped at 100 MB in this run. Heap throughput stayed almost flat.
+
+**7. Running jobs in parallel slowed everything by the same factor.**
+- Running the wiki 10 MB / 5k setting alone made every design about 2.0–2.2× faster than in the parallel grid.
+- Absolute times above are therefore pessimistic, but the ratios between designs hold.
+
+**Answer to the design question:**
+- Train with the incremental trainer and an indexed-heap selector. It is the only design that held up across corpus size, vocabulary size and text type.
+- Encode with the heap encoder.
+- The cost is about 4× more training memory than the rescan baseline.
 
 ## 7. Scope, sources and limitations
 
@@ -306,7 +369,8 @@ The byte-level variant, the chunk rule, the tie-break rule, all three selectors,
 
 **Limitations:**
 - Timings come from one machine with jobs running in parallel.
-- The 100 MB rescan runs are the most expensive and the most sensitive to interference.
+- At 100 MB / 20k, the rescan runs stopped at the 4-hour cap. Those times are lower bounds, so the speedups reported for them are lower bounds too.
+- The serial check covers one setting (wiki 10 MB / 5k). The interference factor at other sizes is assumed, not measured.
 - The synthetic text has no real morphology.
 - Peak RSS includes the corpus and the process baseline, not only the data structures.
 
