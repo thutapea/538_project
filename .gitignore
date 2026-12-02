@@ -1,0 +1,12 @@
+build/
+build-*/
+data/
+results/raw/tmp/
+results/raw/models/
+results/smoke/
+results/smoke_out/
+results/logs/
+__pycache__/
+*.bpe
+*.ids
+.vscode/

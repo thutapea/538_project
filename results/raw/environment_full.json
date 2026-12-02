@@ -1,0 +1,13 @@
+{
+  "platform": "Windows-11-10.0.26300-SP0",
+  "machine": "AMD64",
+  "processor": "Intel64 Family 6 Model 183 Stepping 1, GenuineIntel",
+  "cpu_count": 28,
+  "ram_gb": 31.7,
+  "python": "3.13.15",
+  "binary": "C:\\Git\\538_project\\build\\bpe.exe",
+  "CMAKE_BUILD_TYPE": "Release",
+  "CMAKE_CXX_COMPILER": "C:/Strawberry/c/bin/c++.exe",
+  "CMAKE_CXX_FLAGS_RELEASE": "-O3 -DNDEBUG",
+  "compiler_version": "c++.exe (MinGW-W64 x86_64-ucrt-posix-seh, built by Brecht Sanders, r8) 13.2.0"
+}

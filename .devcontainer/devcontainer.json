@@ -1,0 +1,15 @@
+{
+  "name": "bpe-tokenizer",
+  "image": "mcr.microsoft.com/devcontainers/cpp:1-ubuntu-24.04",
+  "hostRequirements": {
+    "cpus": 16,
+    "memory": "32gb",
+    "storage": "64gb"
+  },
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build python3-matplotlib",
+  "customizations": {
+    "vscode": {
+      "extensions": ["ms-vscode.cpptools", "ms-vscode.cmake-tools"]
+    }
+  }
+}
