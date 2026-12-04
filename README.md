@@ -13,7 +13,7 @@ All designs are bound by one exact semantic contract, so every comparison is bet
 | | |
 |---|---|
 | Language / build | C++17, CMake ≥ 3.16; no third-party libraries |
-| Interface | `bpe train`, `bpe encode`, `bpe decode`, `bpe info` (command-line tool) |
+| Interface | `bpe train`, `bpe encode`, `bpe decode`, `bpe info`, `bpe show` (command-line tool) |
 | Tests | `ctest`: 37 unit tests + an end-to-end CLI script; ASan + UBSan run via `scripts/sanitize.sh` |
 | Experiments | `scripts/run_experiments.py` (Python only runs the C++ binary and plots results) |
 | Results | [`results/RESULTS.md`](results/RESULTS.md), raw data in `results/raw/results.jsonl` |
@@ -48,8 +48,20 @@ $ build/bpe info --model abab.bpe
 model OK (checksum verified)
   vocab size: 257
   ...
-  256 = (97, 98)
+  256 = (97, 98)  "a" + "b" -> "ab"
+$ build/bpe show --model abab.bpe --text ababa
+  5 bytes -> 3 tokens
+  pieces: [ab][ab][a]
+  ids:    256 256 97
 ```
+
+`bpe show` without `--text` reads lines interactively, which is useful for trying arbitrary input. With a 5k-vocab model trained on 10 MB of Wikipedia:
+
+```text
+  pieces: [The ][t][ok][en][iz][er ][sp][l][its ][un][believ][ably ][long ][word][s, ]...
+```
+
+The output of a tokenizer is the sequence of integer ids. A language model then looks each id up in its embedding table to get a vector. That embedding step belongs to the model and is outside this project.
 
 **Full command reference:**
 
@@ -63,6 +75,7 @@ bpe encode --model FILE --input FILE [--output FILE] [--encoder heap|naive]
            [--time-limit SEC] [--json]
 bpe decode --model FILE --input TOKENS --output FILE [--format text|bin]
 bpe info   --model FILE
+bpe show   --model FILE [--text TEXT]      # no --text: interactive
 ```
 
 **Exit codes:** `0` success, `1` runtime error (missing file, corrupt model, invalid token id, …), `2` usage error.

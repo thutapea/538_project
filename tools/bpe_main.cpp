@@ -30,6 +30,9 @@ constexpr const char* kUsage = R"(usage:
              [--time-limit SEC] [--json]
   bpe decode --model FILE --input TOKENS --output FILE [--format text|bin]
   bpe info   --model FILE
+  bpe show   --model FILE [--text TEXT]
+             shows how TEXT is split into tokens (pieces and ids); without
+             --text, reads lines interactively until an empty line or EOF.
 
   chunk rule: chunks end after every '\n' and after L bytes (L = 0: no cap);
   merges never cross chunk boundaries. Default L = 4096.
@@ -282,6 +285,30 @@ int cmd_decode(int argc, char** argv) {
   return 0;
 }
 
+// Printable form of a token's bytes: ASCII as-is, everything else escaped
+// (bytes >= 0x80 are shown individually because tokens are byte-level and may
+// split a multi-byte UTF-8 character).
+std::string printable(const std::string& bytes) {
+  std::string out;
+  for (const char ch : bytes) {
+    const auto b = static_cast<unsigned char>(ch);
+    if (b == '\n') {
+      out += "\\n";
+    } else if (b == '\t') {
+      out += "\\t";
+    } else if (b == '\\') {
+      out += "\\\\";
+    } else if (b >= 0x20 && b < 0x7F) {
+      out += ch;
+    } else {
+      char buf[8];
+      std::snprintf(buf, sizeof(buf), "\\x%02X", b);
+      out += buf;
+    }
+  }
+  return out;
+}
+
 int cmd_info(int argc, char** argv) {
   const Args args(argc, argv, {"--model"}, {});
   const Model model = ModelFile::load(args.require("--model"));
@@ -291,9 +318,43 @@ int cmd_info(int argc, char** argv) {
             << "  chunk len:  " << model.chunk_len() << "\n"
             << "  fingerprint " << hex32(model.fingerprint()) << "\n";
   const std::size_t show = model.merges().size() < 10 ? model.merges().size() : 10;
+  if (show) std::cout << "  first merges (id = left + right):\n";
   for (std::size_t r = 0; r < show; ++r) {
     const Merge& m = model.merges()[r];
-    std::cout << "  " << (kByteVocabSize + r) << " = (" << m.left << ", " << m.right << ")\n";
+    const auto id = static_cast<TokenId>(kByteVocabSize + r);
+    std::cout << "  " << id << " = (" << m.left << ", " << m.right << ")  \""
+              << printable(model.token_bytes(m.left)) << "\" + \""
+              << printable(model.token_bytes(m.right)) << "\" -> \""
+              << printable(model.token_bytes(id)) << "\"\n";
+  }
+  return 0;
+}
+
+void show_tokens(const Model& model, Encoder& encoder, const std::string& text) {
+  const std::vector<TokenId> tokens = encoder.encode(text);
+  std::cout << "  " << text.size() << " bytes -> " << tokens.size() << " tokens\n  pieces: ";
+  for (const TokenId t : tokens) std::cout << '[' << printable(model.token_bytes(t)) << ']';
+  std::cout << "\n  ids:    ";
+  for (std::size_t i = 0; i < tokens.size(); ++i) std::cout << (i ? " " : "") << tokens[i];
+  std::cout << "\n";
+  if (model.decode(tokens) != text) throw BpeError("round trip failed");  // never expected
+}
+
+int cmd_show(int argc, char** argv) {
+  const Args args(argc, argv, {"--model", "--text"}, {});
+  const Model model = ModelFile::load(args.require("--model"));
+  auto encoder = make_encoder("heap", model);
+  if (args.has("--text")) {
+    show_tokens(model, *encoder, args.get("--text"));
+    return 0;
+  }
+  std::cout << "vocab " << model.vocab_size() << ". Type text and press Enter (empty line quits).\n";
+  std::string line;
+  while (true) {
+    std::cout << "text> " << std::flush;
+    if (!std::getline(std::cin, line) || line.empty()) break;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    show_tokens(model, *encoder, line);
   }
   return 0;
 }
@@ -312,6 +373,7 @@ int main(int argc, char** argv) {
     if (cmd == "encode") return cmd_encode(argc, argv);
     if (cmd == "decode") return cmd_decode(argc, argv);
     if (cmd == "info") return cmd_info(argc, argv);
+    if (cmd == "show") return cmd_show(argc, argv);
     throw UsageError("unknown command '" + cmd + "'");
   } catch (const UsageError& e) {
     std::cerr << "usage error: " << e.what() << "\n\n" << kUsage;

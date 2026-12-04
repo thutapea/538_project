@@ -37,6 +37,11 @@ foreach(t "--trainer;rescan" "--selector;scan" "--selector;lazy" "--selector;ind
   expect_file("${WORK}/abab.out" "abab")
 endforeach()
 run_ok("${BPE}" info --model "${WORK}/abab.bpe")
+execute_process(COMMAND "${BPE}" show --model "${WORK}/abab.bpe" --text "ababa"
+                RESULT_VARIABLE rc OUTPUT_VARIABLE out)
+if(NOT rc EQUAL 0 OR NOT out MATCHES "pieces: \\[ab\\]\\[ab\\]\\[a\\]" OR NOT out MATCHES "ids: +256 256 97")
+  message(FATAL_ERROR "show: unexpected output (${rc}):\n${out}")
+endif()
 
 # 2. Larger round trip through both encoders and both formats.
 set(text "")
